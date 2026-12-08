@@ -1,0 +1,640 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>ToonCam</title>
+  
+  <!-- ホーム画面追加時の全画面アプリ化設定 -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="ToonCam">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="theme-color" content="#000000">
+  
+  <!-- アイコン（JSで自動生成して差し込みます） -->
+  <link id="apple-icon" rel="apple-touch-icon">
+  <link id="fav-icon" rel="icon">
+
+  <style>
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+    body, html {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      background: #000; color: #fff; font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+      overflow: hidden;
+    }
+
+    /* 映像表示用Canvas */
+    #glcanvas {
+      position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+      object-fit: cover; z-index: 1;
+    }
+
+    /* UIオーバーレイ */
+    .ui-layer {
+      position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+      z-index: 2; display: flex; flex-direction: column; justify-content: space-between;
+      pointer-events: none;
+    }
+
+    /* 上部バー */
+    .top-bar {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: env(safe-area-inset-top, 16px) 16px 12px;
+      background: linear-gradient(to bottom, rgba(0,0,0,0.65), transparent);
+      pointer-events: auto;
+    }
+    .rec-badge {
+      display: none; align-items: center; gap: 6px;
+      background: rgba(220, 38, 38, 0.85); padding: 4px 10px; border-radius: 12px;
+      font-size: 13px; font-weight: bold; font-variant-numeric: tabular-nums;
+    }
+    .rec-dot { width: 8px; height: 8px; background: #fff; border-radius: 50%; animation: blink 1s infinite; }
+    @keyframes blink { 50% { opacity: 0; } }
+
+    .icon-btn {
+      background: rgba(30, 30, 30, 0.7); border: 1px solid rgba(255,255,255,0.2);
+      color: #fff; border-radius: 50%; width: 42px; height: 42px;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 18px; cursor: pointer; backdrop-filter: blur(4px);
+    }
+    .icon-btn:active { transform: scale(0.92); }
+
+    /* 下部コントロールエリア */
+    .bottom-area {
+      background: linear-gradient(to top, rgba(0,0,0,0.85) 60%, transparent);
+      padding: 12px 16px calc(env(safe-area-inset-bottom, 16px) + 12px);
+      pointer-events: auto; display: flex; flex-direction: column; gap: 10px;
+    }
+
+    /* 調整スライダーパネル */
+    .sliders-panel {
+      background: rgba(20, 20, 20, 0.75); border-radius: 12px; padding: 10px 14px;
+      backdrop-filter: blur(6px); display: flex; flex-direction: column; gap: 8px;
+      border: 1px solid rgba(255,255,255,0.1);
+    }
+    .sliders-panel.hidden { display: none; }
+    .slider-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px;
+    }
+    .slider-row label { width: 68px; color: #ddd; }
+    .slider-row input[type=range] { flex: 1; accent-color: #38bdf8; }
+
+    /* モード切替ボタン（横スクロール） */
+    .modes-scroll {
+      display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px;
+      scrollbar-width: none;
+    }
+    .modes-scroll::-webkit-scrollbar { display: none; }
+    .mode-btn {
+      background: rgba(40, 40, 40, 0.8); border: 1px solid rgba(255,255,255,0.2);
+      color: #ccc; padding: 6px 14px; border-radius: 20px; font-size: 13px;
+      white-space: nowrap; cursor: pointer; transition: 0.15s;
+    }
+    .mode-btn.active {
+      background: #fff; color: #000; font-weight: bold; border-color: #fff;
+    }
+
+    /* シャッター＆録画ボタン行 */
+    .shutter-row {
+      display: flex; align-items: center; justify-content: space-around; padding-top: 4px;
+    }
+    .shutter-btn {
+      width: 68px; height: 68px; border-radius: 50%; background: #fff;
+      border: 4px solid rgba(255,255,255,0.4); cursor: pointer; position: relative;
+      transition: transform 0.1s;
+    }
+    .shutter-btn:active { transform: scale(0.92); }
+    
+    .video-btn {
+      width: 52px; height: 52px; border-radius: 50%; background: rgba(40,40,40,0.8);
+      border: 2px solid #fff; display: flex; align-items: center; justify-content: center;
+      cursor: pointer;
+    }
+    .video-btn-inner {
+      width: 22px; height: 22px; background: #ef4444; border-radius: 50%; transition: 0.2s;
+    }
+    .video-btn.recording .video-btn-inner {
+      border-radius: 4px; width: 18px; height: 18px;
+    }
+
+    /* プレビューモーダル（保存用） */
+    #preview-modal {
+      display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+      background: rgba(0,0,0,0.92); z-index: 10; flex-direction: column;
+      align-items: center; justify-content: center; padding: 20px; gap: 16px;
+    }
+    #preview-modal img, #preview-modal video {
+      max-width: 100%; max-height: 70vh; border-radius: 12px; border: 1px solid #444;
+    }
+    .modal-actions { display: flex; gap: 12px; width: 100%; max-width: 340px; }
+    .modal-btn {
+      flex: 1; padding: 12px; border-radius: 10px; border: none; font-size: 15px;
+      font-weight: bold; cursor: pointer; text-align: center; text-decoration: none;
+    }
+    .btn-save { background: #38bdf8; color: #000; }
+    .btn-close { background: #333; color: #fff; }
+    .hint-text { font-size: 12px; color: #aaa; text-align: center; margin: 0; }
+
+    /* 初回起動ボタン（音声・カメラ許可の確実な取得用） */
+    #start-screen {
+      position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+      background: #111; z-index: 20; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 20px; padding: 20px; text-align: center;
+    }
+    #start-btn {
+      background: #fff; color: #000; border: none; padding: 14px 32px;
+      border-radius: 30px; font-size: 16px; font-weight: bold; cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- 起動画面 -->
+  <div id="start-screen">
+    <canvas id="logo-preview" width="120" height="120" style="border-radius: 24px;"></canvas>
+    <h2 style="margin:0;">ToonCam</h2>
+    <p style="color:#aaa; font-size:14px; margin:0;">カメラ映像をリアルタイムでイラスト化します</p>
+    <button id="start-btn">カメラを起動する</button>
+  </div>
+
+  <!-- 描画用WebGL Canvas -->
+  <canvas id="glcanvas"></canvas>
+  <video id="video" playsinline muted style="display:none;"></video>
+
+  <!-- 操作UI -->
+  <div class="ui-layer">
+    <div class="top-bar">
+      <button class="icon-btn" id="toggle-sliders" title="調整">🎚️</button>
+      <div class="rec-badge" id="rec-badge"><div class="rec-dot"></div><span id="rec-time">00:00</span></div>
+      <button class="icon-btn" id="switch-cam" title="カメラ切替">🔄</button>
+    </div>
+
+    <div class="bottom-area">
+      <!-- 調整スライダー -->
+      <div class="sliders-panel" id="sliders-panel">
+        <div class="slider-row">
+          <label>線の濃さ</label>
+          <input type="range" id="edge-slider" min="0" max="2.5" step="0.1" value="1.2">
+        </div>
+        <div class="slider-row">
+          <label>塗りの荒さ</label>
+          <input type="range" id="levels-slider" min="2" max="12" step="1" value="5">
+        </div>
+        <div class="slider-row">
+          <label>色の濃さ</label>
+          <input type="range" id="sat-slider" min="0" max="2.0" step="0.1" value="1.2">
+        </div>
+        <div class="slider-row">
+          <label>ズーム</label>
+          <input type="range" id="zoom-slider" min="1" max="3" step="0.05" value="1">
+        </div>
+      </div>
+
+      <!-- カラーモード選択 -->
+      <div class="modes-scroll" id="modes-container">
+        <button class="mode-btn active" data-mode="0">標準アニメ</button>
+        <button class="mode-btn" data-mode="1">パステル</button>
+        <button class="mode-btn" data-mode="2">セピア</button>
+        <button class="mode-btn" data-mode="3">白黒漫画</button>
+        <button class="mode-btn" data-mode="4">ネオン</button>
+      </div>
+
+      <!-- 撮影ボタン -->
+      <div class="shutter-row">
+        <div style="width:52px;"></div>
+        <button class="shutter-btn" id="snap-btn" title="写真撮影"></button>
+        <button class="video-btn" id="rec-btn" title="動画録画">
+          <div class="video-btn-inner"></div>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- プレビュー＆保存モーダル -->
+  <div id="preview-modal">
+    <div id="media-container"></div>
+    <p class="hint-text" id="save-hint">iPhoneは画像を長押し「写真に追加」でも保存できます</p>
+    <div class="modal-actions">
+      <button class="modal-btn btn-close" id="close-modal">閉じる</button>
+      <a class="modal-btn btn-save" id="download-link" download="tooncam">保存する</a>
+    </div>
+  </div>
+
+<script>
+// ==========================================
+// 1. 「カメラ男」風ピクトグラムアイコンの自動生成
+// ==========================================
+function generateCameraManIcon() {
+  const c = document.createElement('canvas');
+  c.width = 512; c.height = 512;
+  const ctx = c.getContext('2d');
+
+  // 背景（映画館の暗闇風・濃紺〜黒グラデーション）
+  const grad = ctx.createLinearGradient(0, 0, 0, 512);
+  grad.addColorStop(0, '#1e293b');
+  grad.addColorStop(1, '#090d16');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 512, 512);
+
+  // スポットライト風の円
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+  ctx.beginPath();
+  ctx.arc(256, 256, 210, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#ffffff';
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  // 胴体（スーツ風のシルエット）
+  ctx.beginPath();
+  ctx.moveTo(150, 512);
+  ctx.lineTo(165, 310);
+  ctx.quadraticCurveTo(170, 275, 210, 275);
+  ctx.lineTo(302, 275);
+  ctx.quadraticCurveTo(342, 275, 347, 310);
+  ctx.lineTo(362, 512);
+  ctx.fill();
+
+  // ネクタイの切り抜き
+  ctx.fillStyle = '#0f172a';
+  ctx.beginPath();
+  ctx.moveTo(240, 275);
+  ctx.lineTo(272, 275);
+  ctx.lineTo(262, 310);
+  ctx.lineTo(270, 390);
+  ctx.lineTo(256, 415);
+  ctx.lineTo(242, 390);
+  ctx.lineTo(250, 310);
+  ctx.closePath();
+  ctx.fill();
+
+  // 頭のビデオカメラ本体
+  ctx.fillStyle = '#ffffff';
+  // カメラボディ
+  ctx.beginPath();
+  ctx.roundRect(145, 130, 175, 115, 16);
+  ctx.fill();
+
+  // 上部のフィルムリール / テープ部
+  ctx.beginPath();
+  ctx.arc(190, 105, 36, 0, Math.PI * 2);
+  ctx.arc(270, 105, 36, 0, Math.PI * 2);
+  ctx.fill();
+
+  // レンズ（右向き）
+  ctx.beginPath();
+  ctx.moveTo(320, 160);
+  ctx.lineTo(385, 135);
+  ctx.lineTo(385, 235);
+  ctx.lineTo(320, 210);
+  ctx.closePath();
+  ctx.fill();
+
+  // 録画中を示す赤いRECランプ
+  ctx.fillStyle = '#ef4444';
+  ctx.beginPath();
+  ctx.arc(178, 162, 12, 0, Math.PI * 2);
+  ctx.fill();
+
+  const dataUrl = c.toDataURL('image/png');
+  document.getElementById('apple-icon').href = dataUrl;
+  document.getElementById('fav-icon').href = dataUrl;
+
+  // 起動画面のプレビューにも描画
+  const prev = document.getElementById('logo-preview').getContext('2d');
+  prev.drawImage(c, 0, 0, 120, 120);
+}
+generateCameraManIcon();
+
+// ==========================================
+// 2. WebGL リアルタイムイラスト化シェーダー
+// ==========================================
+const canvas = document.getElementById('glcanvas');
+const gl = canvas.getContext('webgl', { preserveDrawingBuffer: true });
+const video = document.getElementById('video');
+
+const vsSource = `
+  attribute vec2 a_position;
+  attribute vec2 a_texCoord;
+  varying vec2 v_texCoord;
+  void main() {
+    gl_Position = vec4(a_position, 0.0, 1.0);
+    v_texCoord = a_texCoord;
+  }
+`;
+
+const fsSource = `
+  precision mediump float;
+  uniform sampler2D u_image;
+  uniform vec2 u_resolution;
+  uniform float u_edgeStrength;
+  uniform float u_colorLevels;
+  uniform float u_saturation;
+  uniform float u_zoom;
+  uniform int u_mode;
+  uniform bool u_mirror;
+  varying vec2 v_texCoord;
+
+  // RGB <-> 輝度変換
+  float getLum(vec3 c) {
+    return dot(c, vec3(0.299, 0.587, 0.114));
+  }
+
+  // 彩度調整
+  vec3 adjustSaturation(vec3 color, float sat) {
+    float lum = getLum(color);
+    return mix(vec3(lum), color, sat);
+  }
+
+  void main() {
+    // ズームとミラー処理
+    vec2 uv = v_texCoord;
+    if (u_mirror) {
+      uv.x = 1.0 - uv.x;
+    }
+    uv = (uv - 0.5) / u_zoom + 0.5;
+
+    vec2 texel = 1.5 / u_resolution;
+
+    // 周囲8ピクセルの輝度を取得して輪郭線（Sobelフィルタ）を計算
+    float tl = getLum(texture2D(u_image, uv + vec2(-texel.x, -texel.y)).rgb);
+    float t  = getLum(texture2D(u_image, uv + vec2( 0.0,     -texel.y)).rgb);
+    float tr = getLum(texture2D(u_image, uv + vec2( texel.x, -texel.y)).rgb);
+    float l  = getLum(texture2D(u_image, uv + vec2(-texel.x,  0.0)).rgb);
+    float r  = getLum(texture2D(u_image, uv + vec2( texel.x,  0.0)).rgb);
+    float bl = getLum(texture2D(u_image, uv + vec2(-texel.x,  texel.y)).rgb);
+    float b  = getLum(texture2D(u_image, uv + vec2( 0.0,      texel.y)).rgb);
+    float br = getLum(texture2D(u_image, uv + vec2( texel.x,  texel.y)).rgb);
+
+    float gx = -tl - 2.0*l - bl + tr + 2.0*r + br;
+    float gy = -tl - 2.0*t - tr + bl + 2.0*b + br;
+    float edge = length(vec2(gx, gy)) * u_edgeStrength;
+    edge = smoothstep(0.15, 0.55, edge);
+
+    // 元の色を取得し、減色（ポスタリゼーション）でアニメ塗りにする
+    vec3 col = texture2D(u_image, uv).rgb;
+    col = adjustSaturation(col, u_saturation);
+    col = floor(col * u_colorLevels + 0.5) / u_colorLevels;
+
+    vec3 finalColor = col;
+
+    // モード別カラー＆輪郭線処理
+    if (u_mode == 0) {
+      // 0: 標準アニメ風（黒の輪郭線）
+      finalColor = mix(col, vec3(0.05, 0.05, 0.08), edge);
+    } 
+    else if (u_mode == 1) {
+      // 1: パステル・絵本風（明るく淡い色＋茶系の柔らかい線）
+      vec3 pastel = mix(col, vec3(1.0, 0.96, 0.94), 0.35);
+      finalColor = mix(pastel, vec3(0.32, 0.24, 0.22), edge * 0.85);
+    } 
+    else if (u_mode == 2) {
+      // 2: セピア（レトロ漫画・古書風）
+      float lum = getLum(col);
+      vec3 sepia = vec3(lum * 1.15, lum * 0.95, lum * 0.72);
+      finalColor = mix(sepia, vec3(0.18, 0.11, 0.06), edge);
+    } 
+    else if (u_mode == 3) {
+      // 3: 白黒漫画（Gペン・高コントラスト）
+      float lum = getLum(col);
+      // 明るさを3段階（白・スクリーントーン風グレー・黒）に強調
+      float manga = lum > 0.62 ? 0.96 : (lum > 0.32 ? 0.58 : 0.12);
+      finalColor = mix(vec3(manga), vec3(0.02), edge);
+    } 
+    else if (u_mode == 4) {
+      // 4: サイバー・ネオン風（暗背景に発光エッジ）
+      vec3 darkBg = col * 0.22;
+      vec3 neonLine = vec3(0.0, 0.95, 1.0) + col * 0.5;
+      finalColor = mix(darkBg, neonLine, edge);
+    }
+
+    gl_FragColor = vec4(finalColor, 1.0);
+  }
+`;
+
+function createShader(gl, type, source) {
+  const s = gl.createShader(type);
+  gl.shaderSource(s, source);
+  gl.compileShader(s);
+  return s;
+}
+
+const program = gl.createProgram();
+gl.attachShader(program, createShader(gl, gl.VERTEX_SHADER, vsSource));
+gl.attachShader(program, createShader(gl, gl.FRAGMENT_SHADER, fsSource));
+gl.linkProgram(program);
+gl.useProgram(program);
+
+// 頂点バッファ設定
+const posBuf = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, posBuf);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, -1,1, 1,-1, 1,1]), gl.STATIC_DRAW);
+const posLoc = gl.getAttribLocation(program, 'a_position');
+gl.enableVertexAttribArray(posLoc);
+gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0);
+
+const texBuf = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, texBuf);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0,1, 1,1, 0,0, 0,0, 1,1, 1,0]), gl.STATIC_DRAW);
+const texLoc = gl.getAttribLocation(program, 'a_texCoord');
+gl.enableVertexAttribArray(texLoc);
+gl.vertexAttribPointer(texLoc, 2, gl.FLOAT, false, 0, 0);
+
+// テクスチャ作成
+const texture = gl.createTexture();
+gl.bindTexture(gl.TEXTURE_2D, texture);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+
+// Uniform変数取得
+const uRes = gl.getUniformLocation(program, 'u_resolution');
+const uEdge = gl.getUniformLocation(program, 'u_edgeStrength');
+const uLevels = gl.getUniformLocation(program, 'u_colorLevels');
+const uSat = gl.getUniformLocation(program, 'u_saturation');
+const uZoom = gl.getUniformLocation(program, 'u_zoom');
+const uMode = gl.getUniformLocation(program, 'u_mode');
+const uMirror = gl.getUniformLocation(program, 'u_mirror');
+
+// パラメータ状態
+let currentMode = 0;
+let facingMode = 'environment'; // 'environment' (外カメラ) or 'user' (内カメラ)
+let currentStream = null;
+
+// ==========================================
+// 3. カメラ制御＆描画ループ
+// ==========================================
+async function startCamera() {
+  if (currentStream) {
+    currentStream.getTracks().forEach(t => t.stop());
+  }
+  try {
+    currentStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: facingMode, width: { ideal: 1280 }, height: { ideal: 720 } },
+      audio: true
+    });
+    video.srcObject = currentStream;
+    await video.play();
+    document.getElementById('start-screen').style.display = 'none';
+    requestAnimationFrame(render);
+  } catch (err) {
+    alert('カメラまたはマイクの許可が必要です: ' + err.message);
+  }
+}
+
+function render() {
+  if (video.readyState >= video.HAVE_CURRENT_DATA) {
+    // Canvasの内部解像度を映像に合わせる
+    if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      gl.viewport(0, 0, canvas.width, canvas.height);
+    }
+
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
+
+    gl.uniform2f(uRes, canvas.width, canvas.height);
+    gl.uniform1f(uEdge, parseFloat(document.getElementById('edge-slider').value));
+    gl.uniform1f(uLevels, parseFloat(document.getElementById('levels-slider').value));
+    gl.uniform1f(uSat, parseFloat(document.getElementById('sat-slider').value));
+    gl.uniform1f(uZoom, parseFloat(document.getElementById('zoom-slider').value));
+    gl.uniform1i(uMode, currentMode);
+    gl.uniform1i(uMirror, facingMode === 'user' ? 1 : 0);
+
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+  }
+  requestAnimationFrame(render);
+}
+
+// ==========================================
+// 4. UIイベント・写真撮影・動画録画
+// ==========================================
+document.getElementById('start-btn').addEventListener('click', startCamera);
+
+// カメラ切替
+document.getElementById('switch-cam').addEventListener('click', () => {
+  facingMode = (facingMode === 'environment') ? 'user' : 'environment';
+  startCamera();
+});
+
+// スライダー表示切替
+document.getElementById('toggle-sliders').addEventListener('click', () => {
+  document.getElementById('sliders-panel').classList.toggle('hidden');
+});
+
+// モード切替
+document.querySelectorAll('.mode-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.mode-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    currentMode = parseInt(btn.dataset.mode, 10);
+  });
+});
+
+// 写真撮影
+document.getElementById('snap-btn').addEventListener('click', () => {
+  const dataUrl = canvas.toDataURL('image/png');
+  showPreview('image', dataUrl, 'tooncam_' + Date.now() + '.png');
+});
+
+// 動画録画（音声付き）
+let mediaRecorder = null;
+let recordedChunks = [];
+let recTimer = null;
+let recSeconds = 0;
+
+document.getElementById('rec-btn').addEventListener('click', () => {
+  const recBtn = document.getElementById('rec-btn');
+  const recBadge = document.getElementById('rec-badge');
+
+  if (mediaRecorder && mediaRecorder.state === 'recording') {
+    // 録画停止
+    mediaRecorder.stop();
+    recBtn.classList.remove('recording');
+    recBadge.style.display = 'none';
+    clearInterval(recTimer);
+  } else {
+    // 録画開始
+    recordedChunks = [];
+    const canvasStream = canvas.captureStream(30);
+    // マイク音声を結合
+    if (currentStream && currentStream.getAudioTracks().length > 0) {
+      canvasStream.addTrack(currentStream.getAudioTracks()[0]);
+    }
+
+    // iOS Safari (mp4) と Android Chrome (webm) の自動判別
+    let options = {};
+    if (MediaRecorder.isTypeSupported('video/mp4')) {
+      options = { mimeType: 'video/mp4' };
+    } else if (MediaRecorder.isTypeSupported('video/webm;codecs=vp9')) {
+      options = { mimeType: 'video/webm;codecs=vp9' };
+    } else if (MediaRecorder.isTypeSupported('video/webm')) {
+      options = { mimeType: 'video/webm' };
+    }
+
+    mediaRecorder = new MediaRecorder(canvasStream, options);
+    mediaRecorder.ondataavailable = e => {
+      if (e.data.size > 0) recordedChunks.push(e.data);
+    };
+    mediaRecorder.onstop = () => {
+      const mime = mediaRecorder.mimeType || 'video/mp4';
+      const ext = mime.includes('mp4') ? 'mp4' : 'webm';
+      const blob = new Blob(recordedChunks, { type: mime });
+      const url = URL.createObjectURL(blob);
+      showPreview('video', url, 'tooncam_' + Date.now() + '.' + ext);
+    };
+
+    mediaRecorder.start();
+    recBtn.classList.add('recording');
+    recBadge.style.display = 'flex';
+    recSeconds = 0;
+    document.getElementById('rec-time').textContent = '00:00';
+    recTimer = setInterval(() => {
+      recSeconds++;
+      const m = String(Math.floor(recSeconds / 60)).padStart(2, '0');
+      const s = String(recSeconds % 60).padStart(2, '0');
+      document.getElementById('rec-time').textContent = `${m}:${s}`;
+    }, 1000);
+  }
+});
+
+// プレビュー表示処理
+function showPreview(type, url, filename) {
+  const modal = document.getElementById('preview-modal');
+  const container = document.getElementById('media-container');
+  const dlLink = document.getElementById('download-link');
+  const hint = document.getElementById('save-hint');
+
+  container.innerHTML = '';
+  if (type === 'image') {
+    const img = document.createElement('img');
+    img.src = url;
+    container.appendChild(img);
+    hint.textContent = 'iPhoneは画像を長押し「写真に追加」でも保存できます';
+  } else {
+    const vid = document.createElement('video');
+    vid.src = url;
+    vid.controls = true;
+    vid.autoplay = true;
+    vid.playsInline = true;
+    container.appendChild(vid);
+    hint.textContent = '「保存する」からダウンロード、または共有メニューから「ビデオを保存」を選んでください';
+  }
+
+  dlLink.href = url;
+  dlLink.download = filename;
+  modal.style.display = 'flex';
+}
+
+document.getElementById('close-modal').addEventListener('click', () => {
+  document.getElementById('preview-modal').style.display = 'none';
+  document.getElementById('media-container').innerHTML = '';
+});
+</script>
+</body>
+</html>
